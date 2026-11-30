@@ -40,10 +40,11 @@ input,select{width:100%;padding:11px;border:1px solid var(--line);border-radius:
 <body>
 <header>
   <div class="logo">ف</div>
-  <div><div class="brand">الفرات AI</div><div class="sub">المساعد الذكي العربي · نسخة 0.3</div></div>
+  <div><div class="brand">الفرات AI</div><div class="sub">المساعد الذكي العربي · نسخة 0.4</div></div>
   <div class="actions">
     <button id="newChat">محادثة جديدة</button>
     <button id="memoryButton">الذاكرة</button>
+    <button id="searchToggle" aria-pressed="false">البحث المباشر: متوقف</button>
     <button id="settings">الإعدادات</button>
   </div>
 </header>
@@ -91,6 +92,7 @@ const MODEL_NAME = "furat_gemini_model";
 const MEMORY_NAME = "furat_long_term_memory_v1";
 const HISTORY_NAME = "furat_messages_v1";
 
+let liveSearchEnabled = false;
 let messages = [];
 try { messages = JSON.parse(localStorage.getItem(HISTORY_NAME) || "[]"); } catch (_) { messages = []; }
 if (!Array.isArray(messages)) messages = [];
@@ -117,6 +119,15 @@ function render() {
   $("chat").scrollTop = $("chat").scrollHeight;
 }
 function setStatus(text) { $("status").textContent = text; }
+
+$("searchToggle").onclick = () => {
+  liveSearchEnabled = !liveSearchEnabled;
+  $("searchToggle").textContent = liveSearchEnabled ? "البحث المباشر: مفعّل" : "البحث المباشر: متوقف";
+  $("searchToggle").setAttribute("aria-pressed", String(liveSearchEnabled));
+  setStatus(liveSearchEnabled
+    ? "سيستخدم Gemini بحث Google عند الإجابة عن رسالتك التالية. قد تُطبق رسوم حسب خطة Google."
+    : "البحث المباشر متوقف؛ سيجيب Gemini دون طلب بحث ويب.");
+};
 
 $("settings").onclick = () => {
   $("apiKey").value = localStorage.getItem(KEY_NAME) || "";
@@ -198,7 +209,8 @@ async function send() {
       body:JSON.stringify({
         systemInstruction:{parts:[{text:systemText}]},
         contents:makeContents(historyBefore, text),
-        generationConfig:{temperature:0.7, maxOutputTokens:4096}
+        ...(liveSearchEnabled ? {tools:[{google_search:{}}]} : {}),
+        generationConfig:{temperature:1.0, maxOutputTokens:4096}
       })
     });
     const data = await response.json();
@@ -208,9 +220,32 @@ async function send() {
     }
     const answer = (data.candidates?.[0]?.content?.parts || []).map(p => p.text || "").join("").trim();
     if (!answer) throw new Error("لم يصل نص من النموذج. قد تكون الإجابة محجوبة أو فارغة.");
-    messages.push({role:"assistant", content:answer});
+    let answerWithSources = answer;
+    const grounding = data.candidates?.[0]?.groundingMetadata;
+    const chunks = grounding?.groundingChunks || [];
+    const sourceLines = [];
+    chunks.forEach((chunk) => {
+      const web = chunk.web;
+      if (web?.uri && web?.title) {
+        const line = "• " + web.title + " — " + web.uri;
+        if (!sourceLines.includes(line)) sourceLines.push(line);
+      }
+    });
+    if (sourceLines.length) {
+      answerWithSources += "\\n\\nالمصادر التي استند إليها البحث:\\n" + sourceLines.join("\\n");
+    }
+    const suggestions = grounding?.searchEntryPoint?.renderedContent;
+    if (suggestions) {
+      const suggestionBox = document.createElement("div");
+      suggestionBox.className = "msg assistant";
+      suggestionBox.textContent = "اقتراحات بحث Google متاحة لهذه الإجابة. يمكنك مراجعة المصادر والروابط أعلاه.";
+      $("chat").append(suggestionBox);
+    }
+    messages.push({role:"assistant", content:answerWithSources});
     saveMessages();
-    setStatus("تم الرد. تحقق من المعلومات المهمة من مصادر مستقلة.");
+    setStatus(chunks.length
+      ? "تم الرد مع مصادر بحث. راجع الروابط وتحقق من أهمية كل مصدر."
+      : "تم الرد. لم تُرفق مصادر ويب بهذه الإجابة؛ لا تعتبرها بحثاً موثقاً.");
   } catch (error) {
     messages.push({role:"assistant", content:"تعذر الحصول على الرد: " + error.message + "\nتحقق من اتصال الإنترنت واسم النموذج ومفتاح Gemini."});
     saveMessages();
