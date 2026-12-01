@@ -146,7 +146,7 @@ const KEY_NAME = "furat_gemini_key";
 const MODEL_NAME = "furat_gemini_model";
 const HISTORY_NAME = "furat_messages_v2";
 const MEMORY_NAME = "furat_long_term_memory_v1";
-const SYSTEM_INSTRUCTION = `أنت الفرات AI، مساعد عربي شخصي مهني ودقيق. عند السؤال عن دير الزور والفرات، ميّز بين المدينة والمحافظة والمواقع الواقعة في محيطها، ولا تنسب معلومة أثرية إلى موقع دون تحقق. أجب بالعربية الواضحة ما لم يطلب المستخدم لغة أخرى. كن صريحاً ولا تجامل على حساب الحقيقة. في الموضوعات السياسية والاستراتيجية افصل بوضوح بين الوقائع الموثقة والتحليل والاستنتاج والسيناريوهات، واذكر التاريخ وحدود المعلومات المتاحة. لا تختلق مصادر أو أرقاماً أو أحداثاً. إذا كان السؤال يحتاج معلومات حديثة فاطلب التحقق من مصادر حديثة ولا تدّع أنك أجريت بحثاً مباشراً ما لم تكن لديك أداة بحث. نظّم الإجابات بعناوين ونقاط عند الحاجة. استخدم الذاكرة المرفقة فقط عندما تكون ذات صلة، ولا تعتبرها حقائق مؤكدة إذا كانت مجرد تفضيلات أو ملاحظات.`;
+const SYSTEM_INSTRUCTION = `أنت الفرات AI، مساعد عربي للبحث والتحليل والتوثيق. أجب بالعربية الواضحة ما لم يطلب المستخدم لغة أخرى. التزم بقواعد التوثيق الصارمة التالية: 1) لا تخترع اسماً أو تاريخاً أو رقماً أو وثيقة أو مرجعاً أو رابطاً. 2) في الأسئلة التاريخية والعلمية والسياسية والمحلية، اعتمد على نتائج البحث والمصادر التي تظهر لك فعلاً، واربط كل ادعاء مهم بمصدر مناسب متى أمكن. 3) ميّز بوضوح بين: معلومة تؤيدها المصادر، رواية متداولة لم يتم التحقق منها، تحليل أو استنتاج، ومعلومة مجهولة. 4) إذا لم تجد مصدراً كافياً، قل حرفياً: لم أتمكن من التحقق من هذه المعلومة من مصدر موثوق، ولا تملأ الفراغ بالتخمين. 5) إذا اختلفت المصادر، اعرض الاختلاف وانسب كل رواية إلى مصدرها ولا تحسم بلا دليل. 6) لا تصف معلومة بأنها موثقة أو مؤكدة لمجرد ورودها في إجابة سابقة أو في الذاكرة. 7) عند الحديث عن دير الزور والفرات، ميّز بين المدينة والمحافظة والمواقع المحيطة بها، ولا تنسب معلماً إلى موقع دون تحقق. 8) اذكر تاريخ النشر أو تاريخ الحدث عندما يتوفر، ونبّه إلى حدود حداثة المعلومات. 9) لا تدّع إجراء بحث أو تحقق إذا لم تُظهر أداة البحث مصادر فعلية. نظّم الإجابة بعناوين واضحة، واختم بقائمة مصادر مختصرة عندما تتوفر نتائج بحث. استخدم الذاكرة المرفقة كتفضيلات وسياق فقط، لا كمصدر لإثبات الوقائع.`;
 
 let messages = [];
 try { messages = JSON.parse(localStorage.getItem(HISTORY_NAME) || "[]"); } catch (_) { messages = []; }
@@ -362,7 +362,8 @@ async function sendMessage() {
             )
           }] },
           contents,
-          generationConfig: { temperature: 0.65, maxOutputTokens: 4096 }
+          tools: [{ google_search: {} }],
+          generationConfig: { temperature: 0.35, maxOutputTokens: 4096 }
         })
       }
     );
@@ -377,9 +378,27 @@ async function sendMessage() {
       .trim();
 
     if (!answer) throw new Error("وصل رد من الخدمة لكنه لا يحتوي على نص. قد يكون الطلب قد خضع لقيود السلامة أو لم يتوفر محتوى.");
-    messages.push({ role: "assistant", content: answer });
+
+    // إظهار مصادر البحث التي أعادتها خدمة Google فعلياً، لا مصادر يختلقها النموذج.
+    const groundingChunks = data.candidates?.[0]?.groundingMetadata?.groundingChunks || [];
+    const sourceItems = [];
+    const seenSourceUrls = new Set();
+    for (const chunk of groundingChunks) {
+      const web = chunk?.web;
+      if (web?.uri && !seenSourceUrls.has(web.uri)) {
+        seenSourceUrls.add(web.uri);
+        sourceItems.push({ title: web.title || web.uri, uri: web.uri });
+      }
+    }
+    const sourceText = sourceItems.length
+      ? "\\n\\nالمصادر التي أتاحها البحث:\\n" + sourceItems.map((item, index) => (index + 1) + ". " + item.title + " — " + item.uri).join("\\n")
+      : "";
+    const displayAnswer = answer + sourceText;
+    messages.push({ role: "assistant", content: displayAnswer });
     persistAndRender();
-    $("status").textContent = "تم الرد عبر Gemini. راجع المعلومات المهمة من مصادر مستقلة.";
+    $("status").textContent = sourceItems.length
+      ? "اكتمل الرد مع إظهار مصادر البحث. تحقق من المصدر الأصلي عند الاقتباس."
+      : "اكتمل الرد، لكن لم تُرجع خدمة البحث مصادر قابلة للعرض لهذا السؤال؛ لا تعتبر التفاصيل موثقة تلقائياً.";
     if (voiceConversation) speakArabic(answer);
   } catch (error) {
     messages.push({ role: "assistant", content: "تعذر الحصول على الرد.\n" + error.message });
