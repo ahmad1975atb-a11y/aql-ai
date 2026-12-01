@@ -391,7 +391,7 @@ async function sendMessage() {
       }
     }
     const sourceText = sourceItems.length
-      ? "\\n\\nالمصادر التي أتاحها البحث:\\n" + sourceItems.map((item, index) => (index + 1) + ". " + item.title + " — " + item.uri).join("\\n")
+      ? "\n\nالمصادر التي أتاحها البحث:\n" + sourceItems.map((item, index) => (index + 1) + ". " + item.title + " — " + item.uri).join("\n")
       : "";
     const displayAnswer = answer + sourceText;
     messages.push({ role: "assistant", content: displayAnswer });
